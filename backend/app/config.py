@@ -53,9 +53,18 @@ class Settings(BaseSettings):
     prompts_dir: str = str(PROMPTS_DIR)
     max_screenshots_per_dir: int = 50
 
+    # Douyin video download API (Evil0ctal/Douyin_TikTok_Download_API)
+    douyin_download_api_base: str = ""
+    douyin_download_timeout: int = 30
+
     # Server
     host: str = "0.0.0.0"
     port: int = 8000
+    # Long-running daemon settings
+    report_output_dir: str = ""
+    content_task_retention: int = 20
+    rules_dir: str = str(DATA_DIR / "rules")
+
 
 
 settings = Settings()

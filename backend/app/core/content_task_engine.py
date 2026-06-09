@@ -8,7 +8,7 @@ from pathlib import Path
 
 from app.config import settings
 from app.core.content_prompt_loader import load_prompt_template, render_understanding_prompt
-from app.core.content_source import prepare_media_input, resolve_source
+from app.core.content_source import download_and_extract_frames, prepare_media_input, resolve_source
 from app.core.understanding_providers import UnderstandingProvider, create_understanding_provider
 from app.models import ContentTask
 
@@ -52,13 +52,32 @@ class ContentTaskEngine:
                 await db.commit()
 
                 resolved = await self.resolve_source(task.source_url)
+
+                # Attempt to download the full video and extract keyframes
+                artifact_dir.mkdir(parents=True, exist_ok=True)
+                video_path, frame_paths, enriched_meta = await download_and_extract_frames(
+                    douyin_url=task.source_url,
+                    output_dir=str(artifact_dir),
+                    metadata=resolved.metadata,
+                )
+                resolved.video_path = video_path
+                resolved.frame_paths = frame_paths
+                resolved.metadata.update(enriched_meta)
+
                 media_input = prepare_media_input(resolved)
                 prompt_template = self.load_prompt_template(task.prompt_template_id)
+                extra_instructions = "无"
+                if resolved.video_path:
+                    extra_instructions = (
+                        f"视频已下载并提取了 {len(frame_paths)} 个关键帧，"
+                        f"封面图已提供。请基于封面图+标题+元数据进行完整分析。"
+                        f"视频时长约 {enriched_meta.get('duration','未知')} 秒。"
+                    )
                 prompt_text = render_understanding_prompt(
                     template_text=prompt_template,
                     source_url=task.source_url,
                     analysis_range="完整视频",
-                    extra_instructions="无",
+                    extra_instructions=extra_instructions,
                 )
                 task_metadata = {
                     "task_id": task_id,
@@ -97,6 +116,14 @@ class ContentTaskEngine:
                 task.status = "completed"
                 task.completed_at = datetime.datetime.utcnow()
                 await db.commit()
+
+                # Trigger disk cleanup: remove frames, copy report, enforce retention
+                try:
+                    from app.core.disk_manager import DiskManager
+                    dm = DiskManager()
+                    dm.cleanup_after_task(task_id)
+                except Exception:
+                    logger.exception("Post-task disk cleanup failed for task %d", task_id)
             except Exception as exc:
                 logger.exception("Content task %d failed", task_id)
                 if task_metadata:

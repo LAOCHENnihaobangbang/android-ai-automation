@@ -13,6 +13,9 @@ from app.core.ai_agent import AIAgent
 from app.core.action_executor import ActionExecutor
 from app.core.content_task_engine import ContentTaskEngine
 from app.core.task_engine import TaskEngine
+from app.core.disk_manager import DiskManager
+from app.core.scheduler import RulesScheduler, DiscoveredVideo
+from app.core.pipeline import PipelineBridge, PipelineLink
 from app.api import tasks, devices, ws, content_tasks
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -22,11 +25,14 @@ logger = logging.getLogger(__name__)
 device_manager: DeviceManager | None = None
 task_engine: TaskEngine | None = None
 content_task_engine: ContentTaskEngine | None = None
+rules_scheduler: RulesScheduler | None = None
+pipeline_bridge: PipelineBridge | None = None
+disk_manager: DiskManager | None = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global device_manager, task_engine, content_task_engine
+    global device_manager, task_engine, content_task_engine, rules_scheduler, pipeline_bridge, disk_manager
 
     logger.info("Initializing database...")
     await init_db()
@@ -72,7 +78,35 @@ async def lifespan(app: FastAPI):
     content_task_engine = ContentTaskEngine(session_factory=async_session)
 
     logger.info("Server ready on %s:%d", settings.host, settings.port)
+
+    # Long-running daemon: disk manager + rules scheduler + pipeline bridge
+    disk_manager = DiskManager()
+    disk_manager.cleanup_on_startup()
+    logger.info("Disk manager initialized (retention=%d)", disk_manager.retention)
+
+    pipeline_bridge = PipelineBridge()
+    await pipeline_bridge.start()
+
+    rules_scheduler = RulesScheduler(
+        on_discovered=lambda videos: pipeline_bridge.enqueue([
+            PipelineLink(
+                source_url=v.link,
+                author=v.author,
+                desc=v.desc,
+                likes=v.likes,
+                rule_name="auto",
+            ) for v in videos
+        ]),
+    )
+    await rules_scheduler.start()
+
     yield
+
+    # Shutdown daemon modules
+    if rules_scheduler:
+        await rules_scheduler.stop()
+    if pipeline_bridge:
+        await pipeline_bridge.stop()
 
     logger.info("Shutting down...")
 
