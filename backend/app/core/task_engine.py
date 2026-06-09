@@ -13,11 +13,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.device_manager import DeviceManager
 from app.core.ai_agent import AIAgent
 from app.core.action_executor import ActionExecutor
+from app.core.douyin_preflight import DOUYIN_PACKAGE, prepare_douyin_device_for_task
 from app.core.ui_parser import UIParser
 from app.core.loop import automation_loop, StepResult
 from app.models import Task, TaskStep, ExtractedData
 
 logger = logging.getLogger(__name__)
+
+
+def format_preflight_error(issues: list[str], next_steps: list[str]) -> str:
+    parts = []
+    if issues:
+        parts.append("Preflight failed: " + "; ".join(issues))
+    if next_steps:
+        parts.append("Next: " + " ".join(next_steps))
+    return " ".join(parts) if parts else "Preflight failed"
 
 
 class TaskEngine:
@@ -55,6 +65,19 @@ class TaskEngine:
             except Exception:
                 pass
 
+    async def _run_start_preflight(self, task: Task, device) -> None:
+        if task.app_package != DOUYIN_PACKAGE:
+            return
+
+        report = await prepare_douyin_device_for_task(
+            requested_serial=device.adb_serial,
+            adb_path=getattr(self.dm, "adb_path", "adb"),
+        )
+        if report.ready:
+            return
+
+        raise RuntimeError(format_preflight_error(report.issues, report.next_steps))
+
     async def start_task(self, task_id: int) -> None:
         """Launch a task as a background asyncio task."""
         if task_id in self._active_tasks:
@@ -85,10 +108,6 @@ class TaskEngine:
             task = await db.get(Task, task_id)
             if not task:
                 return
-
-            task.status = "running"
-            task.started_at = datetime.datetime.utcnow()
-            await db.commit()
 
             # Acquire device
             device = await self.dm.acquire_device()
@@ -151,6 +170,12 @@ class TaskEngine:
                 })
 
             try:
+                await self._run_start_preflight(task, device)
+
+                task.status = "running"
+                task.started_at = datetime.datetime.utcnow()
+                await db.commit()
+
                 extracted_data, summary = await automation_loop(
                     device=device,
                     task_description=task.description,

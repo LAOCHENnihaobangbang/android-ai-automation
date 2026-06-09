@@ -1,17 +1,19 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../services/api";
-import type { Task, Device } from "../types";
+import type { Task, Device, ContentTask } from "../types";
 
 export default function Dashboard() {
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [contentTasks, setContentTasks] = useState<ContentTask[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    Promise.all([api.listTasks(), api.listDevices()]).then(([t, d]) => {
+    Promise.all([api.listTasks(), api.listDevices(), api.listContentTasks()]).then(([t, d, c]) => {
       setTasks(t.items);
       setDevices(d);
+      setContentTasks(c.items);
       setLoading(false);
     });
   }, []);
@@ -51,6 +53,9 @@ export default function Dashboard() {
           <Link to="/tasks/new" style={{ display: "block", padding: "10px 16px", background: "#1a1a2e", color: "#fff", borderRadius: 8, textDecoration: "none", textAlign: "center", marginBottom: 8 }}>
             + Create New Task
           </Link>
+          <Link to="/content-tasks/new" style={{ display: "block", padding: "10px 16px", background: "#263238", color: "#fff", borderRadius: 8, textDecoration: "none", textAlign: "center", marginBottom: 8 }}>
+            + Create Content Task
+          </Link>
           <Link to="/devices" style={{ display: "block", padding: "10px 16px", background: "#e0e0e0", color: "#333", borderRadius: 8, textDecoration: "none", textAlign: "center" }}>
             Manage Devices
           </Link>
@@ -87,6 +92,41 @@ export default function Dashboard() {
             ))}
             {tasks.length === 0 && (
               <tr><td colSpan={5} style={{ padding: 24, textAlign: "center", color: "#999" }}>No tasks yet</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div style={{ background: "#fff", borderRadius: 12, padding: 20, boxShadow: "0 1px 3px rgba(0,0,0,0.1)", marginTop: 24 }}>
+        <h3 style={{ margin: "0 0 12px" }}>Recent Content Tasks</h3>
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <thead>
+            <tr style={{ borderBottom: "2px solid #eee", textAlign: "left" }}>
+              <th style={{ padding: "8px 12px" }}>ID</th>
+              <th style={{ padding: "8px 12px" }}>Name</th>
+              <th style={{ padding: "8px 12px" }}>Status</th>
+              <th style={{ padding: "8px 12px" }}>Source</th>
+              <th style={{ padding: "8px 12px" }}>Created</th>
+            </tr>
+          </thead>
+          <tbody>
+            {contentTasks.map((t) => (
+              <tr key={t.id} style={{ borderBottom: "1px solid #eee" }}>
+                <td style={{ padding: "8px 12px" }}>
+                  <Link to={`/content-tasks/${t.id}`}>{t.id}</Link>
+                </td>
+                <td style={{ padding: "8px 12px" }}>{t.name}</td>
+                <td style={{ padding: "8px 12px" }}>
+                  <span style={{ color: statusColor(t.status), fontWeight: 600 }}>{t.status}</span>
+                </td>
+                <td style={{ padding: "8px 12px", maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.source_url}</td>
+                <td style={{ padding: "8px 12px", fontSize: 13, color: "#888" }}>
+                  {t.created_at ? new Date(t.created_at).toLocaleString() : "-"}
+                </td>
+              </tr>
+            ))}
+            {contentTasks.length === 0 && (
+              <tr><td colSpan={5} style={{ padding: 24, textAlign: "center", color: "#999" }}>No content tasks yet</td></tr>
             )}
           </tbody>
         </table>

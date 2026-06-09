@@ -11,8 +11,9 @@ from app.core.device_manager import DeviceManager
 from app.core.ui_parser import UIParser
 from app.core.ai_agent import AIAgent
 from app.core.action_executor import ActionExecutor
+from app.core.content_task_engine import ContentTaskEngine
 from app.core.task_engine import TaskEngine
-from app.api import tasks, devices, ws
+from app.api import tasks, devices, ws, content_tasks
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -20,11 +21,12 @@ logger = logging.getLogger(__name__)
 # Global singletons
 device_manager: DeviceManager | None = None
 task_engine: TaskEngine | None = None
+content_task_engine: ContentTaskEngine | None = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global device_manager, task_engine
+    global device_manager, task_engine, content_task_engine
 
     logger.info("Initializing database...")
     await init_db()
@@ -67,6 +69,7 @@ async def lifespan(app: FastAPI):
         ui_parser=ui_parser,
         session_factory=async_session,
     )
+    content_task_engine = ContentTaskEngine(session_factory=async_session)
 
     logger.info("Server ready on %s:%d", settings.host, settings.port)
     yield
@@ -89,6 +92,7 @@ app.add_middleware(
 )
 
 app.include_router(tasks.router)
+app.include_router(content_tasks.router)
 app.include_router(devices.router)
 app.include_router(ws.router)
 

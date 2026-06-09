@@ -3,6 +3,7 @@ import { Link, useLocation, Outlet } from "react-router-dom";
 const navItems = [
   { to: "/", label: "Dashboard" },
   { to: "/tasks/new", label: "New Task" },
+  { to: "/content-tasks/new", label: "New Content Task" },
   { to: "/devices", label: "Devices" },
 ];
 

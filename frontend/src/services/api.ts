@@ -13,7 +13,17 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return res.json();
 }
 
-import type { Task, TaskDetail, TaskListResponse, TaskStep, ExtractedDataResponse, Device } from "../types";
+import type {
+  Task,
+  TaskDetail,
+  TaskListResponse,
+  TaskStep,
+  ExtractedDataResponse,
+  Device,
+  ContentTask,
+  ContentTaskDetail,
+  ContentTaskListResponse,
+} from "../types";
 
 export const api = {
   // Tasks
@@ -44,4 +54,18 @@ export const api = {
     request<Device>("/devices", { method: "POST", body: JSON.stringify(data) }),
 
   removeDevice: (id: string) => request<void>(`/devices/${id}`, { method: "DELETE" }),
+
+  // Content tasks
+  createContentTask: (data: { name: string; source_url: string; source_type?: string; prompt_template_id?: string; output_format?: string }) =>
+    request<ContentTask>("/content-tasks", { method: "POST", body: JSON.stringify(data) }),
+
+  listContentTasks: (page = 1) =>
+    request<ContentTaskListResponse>(`/content-tasks?page=${page}&page_size=50`),
+
+  getContentTask: (id: number) => request<ContentTaskDetail>(`/content-tasks/${id}`),
+
+  startContentTask: (id: number) => request<{ status: string }>(`/content-tasks/${id}/start`, { method: "POST" }),
+
+  getContentTaskArtifactUrl: (id: number, kind: "report" | "raw" | "meta" = "report") =>
+    `${BASE}/content-tasks/${id}/artifact?kind=${kind}`,
 };

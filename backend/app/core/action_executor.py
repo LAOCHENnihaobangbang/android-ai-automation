@@ -56,6 +56,9 @@ class ActionExecutor:
         desc = params.get("desc")
         rid = params.get("resource_id")
         element_index = params.get("element_index")
+        x = params.get("x")
+        y = params.get("y")
+        bounds = params.get("bounds")
 
         # Prefer clicking by text or resource_id (more reliable than index)
         if text:
@@ -73,6 +76,19 @@ class ActionExecutor:
         if rid:
             el = d(resourceId=rid)
             if await self._run_async(el.click):
+                self._last_clicked_element[serial] = None
+                return True
+
+        if x is not None and y is not None:
+            if await self._run_async(d.click, int(x), int(y)):
+                self._last_clicked_element[serial] = None
+                return True
+
+        if bounds and len(bounds) == 4:
+            left, top, right, bottom = [int(v) for v in bounds]
+            cx = (left + right) // 2
+            cy = (top + bottom) // 2
+            if await self._run_async(d.click, cx, cy):
                 self._last_clicked_element[serial] = None
                 return True
 

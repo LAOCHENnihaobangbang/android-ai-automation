@@ -6,11 +6,39 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 
 from app.utils.adb_utils import run_adb, list_adb_devices, adb_screenshot
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+SCREENSHOT_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def enforce_screenshot_retention(directory: str | Path, max_files: int = 50) -> None:
+    """Keep only the newest screenshot image files in a directory."""
+    if max_files < 1:
+        return
+
+    path = Path(directory)
+    if not path.exists():
+        return
+
+    images = [
+        p for p in path.iterdir()
+        if p.is_file() and p.suffix.lower() in SCREENSHOT_EXTENSIONS
+    ]
+    overflow = len(images) - max_files
+    if overflow <= 0:
+        return
+
+    images.sort(key=lambda p: (p.stat().st_mtime, p.name))
+    for image in images[:overflow]:
+        try:
+            image.unlink()
+        except OSError as exc:
+            logger.warning("Could not delete old screenshot %s: %s", image, exc)
 
 
 class DeviceStatus(str, Enum):
@@ -118,9 +146,11 @@ class DeviceManager:
     # ── Screenshot ──
     async def take_screenshot(self, device: Device, output_path: str) -> bytes | None:
         """Take a screenshot and return bytes."""
+        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
         ok = await adb_screenshot(device.adb_serial, output_path, adb_path=self.adb_path)
         if not ok:
             return None
+        enforce_screenshot_retention(Path(output_path).parent, settings.max_screenshots_per_dir)
         with open(output_path, "rb") as f:
             return f.read()
 

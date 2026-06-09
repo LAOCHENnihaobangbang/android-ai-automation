@@ -107,3 +107,43 @@ class WSStatusMessage(BaseModel):
     status: str
     summary: str | None = None
     error: str | None = None
+
+
+# ── ContentTask ──
+class ContentTaskCreate(BaseModel):
+    name: str
+    source_url: str
+    source_type: str = "douyin_link"
+    prompt_template_id: str = "doubao_video_understanding_v3_2"
+    output_format: str = "markdown"
+
+
+class ContentTaskResponse(BaseModel):
+    id: int
+    name: str
+    status: str
+    source_type: str
+    source_url: str
+    pipeline_stage: str
+    prompt_template_id: str
+    output_format: str
+    output_path: str | None = None
+    raw_model_response_path: str | None = None
+    next_stage_ready: bool = False
+    next_stage_input_artifact: str | None = None
+    error_message: str | None = None
+    created_at: datetime.datetime | None = None
+    started_at: datetime.datetime | None = None
+    completed_at: datetime.datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class ContentTaskDetail(BaseModel):
+    task: ContentTaskResponse
+    source_metadata: dict = Field(default_factory=dict)
+
+
+class ContentTaskListResponse(BaseModel):
+    items: list[ContentTaskResponse]
+    total: int

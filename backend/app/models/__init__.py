@@ -72,3 +72,25 @@ class Device(Base):
     capabilities: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime, server_default=func.now())
     last_seen_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class ContentTask(Base):
+    __tablename__ = "content_tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    source_type: Mapped[str] = mapped_column(String(50), nullable=False, default="douyin_link")
+    source_url: Mapped[str] = mapped_column(Text, nullable=False)
+    pipeline_stage: Mapped[str] = mapped_column(String(50), nullable=False, default="understanding")
+    prompt_template_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    output_format: Mapped[str] = mapped_column(String(20), nullable=False, default="markdown")
+    output_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    raw_model_response_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    source_metadata: Mapped[str] = mapped_column(Text, default="{}")
+    next_stage_ready: Mapped[bool] = mapped_column(default=False)
+    next_stage_input_artifact: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, server_default=func.now())
+    started_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+    completed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)

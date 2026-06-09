@@ -6,9 +6,8 @@ import json
 import logging
 from dataclasses import dataclass, field
 
-import anthropic
-
 from app.config import settings
+from app.core.ai_providers import AIProvider, create_ai_provider
 
 logger = logging.getLogger(__name__)
 
@@ -39,8 +38,12 @@ Respond ONLY with a valid JSON object, no other text:
 
 ## Action Types
 
-### click — Click an element by its index number from the UI tree.
-{"action": "click", "params": {"element_index": 12}}
+### click — Click an element using stable attributes first, or coordinates as fallback.
+{"action": "click", "params": {"text": "OK"}}
+{"action": "click", "params": {"resource_id": "com.example:id/submit"}}
+{"action": "click", "params": {"desc": "Search"}}
+{"action": "click", "params": {"x": 120, "y": 340}}
+{"action": "click", "params": {"bounds": [10, 20, 110, 220]}}
 
 ### type — Type text into the currently focused input field. Always CLICK the input first, then TYPE.
 {"action": "type", "params": {"text": "what to type"}}
@@ -90,10 +93,21 @@ class AIAgent:
         self,
         api_key: str | None = None,
         model: str | None = None,
+        provider: AIProvider | None = None,
     ):
-        self.client = anthropic.AsyncAnthropic(api_key=api_key or settings.anthropic_api_key)
-        self.model = model or settings.anthropic_model
-        self.max_tokens = settings.anthropic_max_tokens
+        if provider is not None:
+            self.provider = provider
+        elif api_key or model:
+            from app.core.ai_providers import OpenAICompatibleProvider
+
+            self.provider = OpenAICompatibleProvider(
+                api_key=api_key or settings.ai_api_key,
+                base_url=settings.ai_base_url,
+                model=model or settings.ai_model,
+                max_tokens=settings.ai_max_tokens,
+            )
+        else:
+            self.provider = create_ai_provider()
 
     async def decide_action(
         self,
@@ -134,34 +148,13 @@ class AIAgent:
 
         user_text = "\n".join(parts)
 
-        # Build message content (text + optional image)
-        content: list[dict] = [{"type": "text", "text": user_text}]
-        if screenshot_base64:
-            content.append({
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": "image/jpeg",
-                    "data": screenshot_base64,
-                },
-            })
-
         try:
-            response = await self.client.messages.create(
-                model=self.model,
-                max_tokens=self.max_tokens,
-                system=[
-                    {
-                        "type": "text",
-                        "text": SYSTEM_PROMPT,
-                        "cache_control": {"type": "ephemeral"},
-                    }
-                ],
-                messages=[{"role": "user", "content": content}],
+            raw_text = await self.provider.complete_action(
+                system_prompt=SYSTEM_PROMPT,
+                user_text=user_text,
+                screenshot_base64=screenshot_base64,
             )
-
-            raw_text = response.content[0].text
-            logger.debug("Claude response: %s", raw_text[:500])
+            logger.debug("AI provider response: %s", raw_text[:500])
 
             return self._parse_response(raw_text)
 

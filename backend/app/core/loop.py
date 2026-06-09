@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import random
 import time
 from collections.abc import AsyncGenerator, Callable, Awaitable
 from dataclasses import dataclass, field
@@ -25,6 +26,29 @@ class StepResult:
     extracted_data: list[dict] = field(default_factory=list)
     screenshot_b64: str | None = None
     success: bool = True
+
+
+def human_reaction_delay_seconds(
+    action_type: str,
+    *,
+    min_ms: int,
+    max_ms: int,
+    enabled: bool,
+    rng: random.Random | None = None,
+) -> float:
+    """Return a human-like pre-action delay in seconds."""
+    if not enabled or action_type in {"wait", "done"}:
+        return 0.0
+
+    low = max(0, min_ms)
+    high = max(low, max_ms)
+
+    # Slightly slower for actions that usually involve a little more attention.
+    if action_type in {"type", "scroll", "swipe", "press_back"}:
+        high += 400
+
+    chooser = rng or random
+    return chooser.uniform(low / 1000.0, high / 1000.0)
 
 
 async def automation_loop(
@@ -111,6 +135,15 @@ async def automation_loop(
             logger.info("Step %d: extracted %d rows (total: %d)", step, len(new_data), len(extracted_data))
 
         else:
+            reaction_delay = human_reaction_delay_seconds(
+                action.action_type,
+                min_ms=settings.human_reaction_min_ms,
+                max_ms=settings.human_reaction_max_ms,
+                enabled=settings.human_reaction_enabled,
+            )
+            if reaction_delay > 0:
+                logger.info("Step %d: waiting %.2fs before %s", step, reaction_delay, action.action_type)
+                await asyncio.sleep(reaction_delay)
             success = await action_executor.execute(device, action)
             if not success:
                 logger.warning("Step %d: action %s failed", step, action.action_type)

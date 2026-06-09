@@ -62,3 +62,32 @@ export interface WSMessage {
   summary?: string;
   error?: string;
 }
+
+export interface ContentTask {
+  id: number;
+  name: string;
+  status: "pending" | "running" | "completed" | "failed";
+  source_type: string;
+  source_url: string;
+  pipeline_stage: string;
+  prompt_template_id: string;
+  output_format: string;
+  output_path?: string | null;
+  raw_model_response_path?: string | null;
+  next_stage_ready: boolean;
+  next_stage_input_artifact?: string | null;
+  error_message?: string | null;
+  created_at?: string;
+  started_at?: string | null;
+  completed_at?: string | null;
+}
+
+export interface ContentTaskDetail {
+  task: ContentTask;
+  source_metadata: Record<string, unknown>;
+}
+
+export interface ContentTaskListResponse {
+  items: ContentTask[];
+  total: number;
+}

@@ -7,6 +7,9 @@ dist/
 venv/
 node_modules/
 *.db
+logs/
+data/content_tasks/
+data/*.json
 data/screenshots/*
 data/exports/*
 !.gitkeep
