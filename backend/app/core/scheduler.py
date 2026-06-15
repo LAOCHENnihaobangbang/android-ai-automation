@@ -30,8 +30,8 @@ logger = logging.getLogger(__name__)
 
 RULES_DIR = Path(settings.rules_dir)
 PROCESSED_DIR = RULES_DIR / "processed"
-POLL_INTERVAL_SEC = 30
-SESSION_MUTEX = asyncio.Lock()
+POLL_INTERVAL_SEC = 5
+_session_mutex: asyncio.Lock | None = None
 
 
 @dataclass
@@ -67,6 +67,13 @@ class DiscoveredVideo:
     captured_at: str = ""
 
 
+
+def _get_session_mutex() -> asyncio.Lock:
+    global _session_mutex
+    if _session_mutex is None:
+        _session_mutex = asyncio.Lock()
+    return _session_mutex
+
 class RulesScheduler:
     def __init__(
         self,
@@ -85,7 +92,7 @@ class RulesScheduler:
     async def start(self) -> None:
         self._stop_event.clear()
         self._watcher_task = asyncio.create_task(self._watch_loop())
-        logger.info("Rules scheduler started, watching %s", self.rules_dir)
+        import sys; sys.stderr.write(f"[SCHEDULER] Started. Watching {self.rules_dir}\n")
 
     async def stop(self) -> None:
         self._stop_event.set()
@@ -99,6 +106,7 @@ class RulesScheduler:
 
     async def _watch_loop(self) -> None:
         seen: set[str] = set()
+        import sys; sys.stderr.write(f"[SCHEDULER] Watch loop started, dir={self.rules_dir}\n")
         while not self._stop_event.is_set():
             try:
                 new_files = self._scan_for_new_rules(seen)
@@ -110,7 +118,9 @@ class RulesScheduler:
 
     def _scan_for_new_rules(self, seen: set[str]) -> list[Path]:
         new_files: list[Path] = []
-        for f in sorted(self.rules_dir.glob("*.json")):
+        all_json = sorted(self.rules_dir.glob("*.json"))
+        import sys; sys.stderr.write(f"[SCAN] dir={self.rules_dir}, found={len(all_json)}, seen={len(seen)}\n")
+        for f in all_json:
             if f.name in seen:
                 continue
             seen.add(f.name)
@@ -118,48 +128,69 @@ class RulesScheduler:
         return new_files
 
     async def _handle_rule_file(self, rule_path: Path) -> None:
-        async with SESSION_MUTEX:
-            rule = VideoRule.from_file(rule_path)
-            if not rule or not rule.search_keywords:
-                logger.warning("Invalid or empty rule file: %s", rule_path.name)
-                self._move_to_processed(rule_path)
-                return
+        import sys; sys.stderr.write(f"[HANDLE] Processing {rule_path.name}\n")
+        try:
+            async with _get_session_mutex():
+                rule = VideoRule.from_file(rule_path)
+                if not rule or not rule.search_keywords:
+                    logger.warning("Invalid or empty rule file: %s", rule_path.name)
+                    self._move_to_processed(rule_path)
+                    return
 
-            logger.info("Processing rule file: %s (keywords=%s, max=%d)",
-                         rule_path.name, rule.search_keywords, rule.max_videos)
+                logger.info("Processing rule file: %s (keywords=%s, max=%d)",
+                             rule_path.name, rule.search_keywords, rule.max_videos)
 
-            try:
                 discovered = await self._run_browsing_session(rule)
                 if discovered and self._on_discovered:
                     await self._on_discovered(discovered)
                     logger.info("Session complete: %d videos discovered", len(discovered))
                 else:
                     logger.info("Session complete: no matching videos found")
-            except Exception:
-                logger.exception("Browsing session failed for rule %s", rule_path.name)
-
-            self._move_to_processed(rule_path)
+        except Exception as e:
+            import traceback
+            sys.stderr.write(f"[HANDLE ERROR] {e}\n")
+            sys.stderr.write(traceback.format_exc() + "\n")
+        self._move_to_processed(rule_path)
 
     async def _run_browsing_session(self, rule: VideoRule) -> list[DiscoveredVideo]:
-        """Run a Douyin browsing session on the phone.
+        """Run a Douyin browsing session on the connected phone.
 
-        This is a placeholder that will be filled in with the real UI automation
-        logic from douyin_preflight.py and the existing automation loop.
-        For now, it returns an empty list so the pipeline can be wired up.
+        Uses DouyinBrowser (which wraps douyin_preflight + runbook selectors)
+        to search, browse, filter, and copy share links.
         """
-        # TODO: Integrate with device_manager + automation_loop to:
-        #   1. Launch Douyin on connected phone
-        #   2. Search for each keyword via deep link
-        #   3. Enter single-video detail page
-        #   4. Swipe through feed, extract author/desc/likes from UI tree
-        #   5. Filter by min_likes and content_hints
-        #   6. Copy share link for each matching video
-        #   7. Return list of DiscoveredVideo
+        # Get device serial from the global device_manager
+        try:
+            from app import main
+            dm = main.device_manager
+        except Exception:
+            dm = None
+
+        if not dm:
+            logger.warning("Device manager not initialized, cannot browse")
+            return []
+
+        # Find an online device
+        from app.core.device_manager import DeviceStatus
+        all_devices = dm.list_all()
+        online = [d for d in all_devices if d.status == DeviceStatus.ONLINE]
+        if not online:
+            logger.warning("No online devices available for browsing")
+            return []
+
+        serial = online[0].adb_serial or online[0].device_id
         logger.info(
-            "Browsing session: keywords=%s, min_likes=%s, max_videos=%d, hints=%s",
-            rule.search_keywords, rule.min_likes, rule.max_videos, rule.content_hints,
+            "Browsing session starting: serial=%s keywords=%s min_likes=%s max_videos=%d",
+            serial, rule.search_keywords, rule.min_likes, rule.max_videos,
         )
-        return []
+
+        from app.core.douyin_browser import DouyinBrowser
+        browser = DouyinBrowser()
+        try:
+            discovered = await browser.browse(serial, rule)
+            return discovered
+        except Exception:
+            logger.exception("Browsing session failed")
+            return []
 
     def _move_to_processed(self, rule_path: Path) -> None:
         try:

@@ -24,3 +24,10 @@ backend/ffmpeg.exe
 backend/ffprobe.exe
 backend/ffmpeg.zip
 backend/ffmpeg_tmp/
+ai_video_pipeline_v1.0.0.zip
+backend/data/
+data/jianying_draft_minimal_test/
+data/rules/processed/
+data/screenshots/
+data/exports/
+*.bak2

@@ -75,27 +75,40 @@ class DoubaoUnderstandingProvider(UnderstandingProvider):
 
 
 def build_doubao_input_content(*, prompt_text: str, media_input: dict) -> list[dict]:
+    """Build input content array based on media kind (L3 > L2 > L1 priority)."""
     content = [{"type": "input_text", "text": prompt_text}]
-    if media_input.get("media_kind") == "video_url":
-        content.append({"type": "input_video", "video_url": media_input["media_url"]})
-    elif media_input.get("media_kind") == "image_url":
-        content.append({"type": "input_image", "image_url": media_input["media_url"]})
+
+    kind = media_input.get("media_kind", "")
+    url = media_input.get("media_url", "")
+
+    if kind == "input_video_url" and url:
+        # L3: direct_video_url → input_video
+        fps = media_input.get("fps", settings.video_understanding_fps)
+        video_block: dict = {"type": "input_video", "video_url": url}
+        if fps:
+            video_block["fps"] = fps
+        content.append(video_block)
+    elif kind == "video_url" and url:
+        content.append({"type": "input_video", "video_url": url})
+    elif kind == "image_url" and url:
+        # L2 fallback: cover image + base64 keyframes
+        content.append({"type": "input_image", "image_url": url})
         title = media_input.get("video_title") or ""
         frame_paths = media_input.get("frame_paths") or []
         if frame_paths:
-            # Encode keyframes as base64 data URIs (Doubao supports data: URIs)
             _append_keyframe_images(content, frame_paths)
         if title:
             content.append({
                 "type": "input_text",
                 "text": f"视频标题：{title}\n帧数：{len(frame_paths)}\n（以上封面图+关键帧来自此视频，请基于完整视觉序列进行理解分析）",
             })
-    else:
+    elif kind == "douyin_share_url":
+        # L1 fallback: web_search
         content.append({
             "type": "input_text",
             "text": (
                 "待分析抖音分享链接如下。请优先使用 web_search 工具中的 douyin 搜索源进入对应内容，再按提示词完成理解：\n"
-                f"{media_input['media_url']}\n"
+                f"{url}\n"
                 f"展开后的页面链接（如有）：{media_input.get('final_url') or '无'}"
             ),
         })
@@ -188,6 +201,13 @@ def raise_doubao_api_error(data: dict, *, status_code: int) -> None:
 
 def create_understanding_provider() -> UnderstandingProvider:
     provider_name = settings.understanding_ai_provider.lower()
+    if provider_name == "mimo":
+        return MiMoUnderstandingProvider(
+            api_key=settings.understanding_ai_api_key,
+            base_url=settings.understanding_ai_base_url,
+            model=settings.understanding_ai_model,
+            max_tokens=settings.understanding_ai_max_tokens,
+        )
     if provider_name == "doubao":
         web_search_sources = [item.strip() for item in settings.understanding_ai_search_sources.split(",") if item.strip()]
         return DoubaoUnderstandingProvider(
@@ -201,3 +221,96 @@ def create_understanding_provider() -> UnderstandingProvider:
         )
 
     raise ValueError(f"Unsupported UNDERSTANDING_AI_PROVIDER: {settings.understanding_ai_provider}")
+
+
+class MiMoUnderstandingProvider(UnderstandingProvider):
+    """MiMo-v2-omni via OpenAI-compatible Chat Completions API."""
+
+    def __init__(self, *, api_key: str, base_url: str, model: str, max_tokens: int = 8192):
+        self.api_key = api_key
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.max_tokens = max_tokens
+
+    async def generate_report(self, *, prompt_text: str, media_input: dict) -> UnderstandingResult:
+        messages = build_mimo_messages(prompt_text=prompt_text, media_input=media_input)
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": self.max_tokens,
+            "temperature": 0.2,
+        }
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        async with httpx.AsyncClient(timeout=180) as client:
+            response = await client.post(f"{self.base_url}/chat/completions", json=payload, headers=headers)
+            try:
+                data = response.json()
+            except ValueError:
+                response.raise_for_status()
+                raise
+            if response.is_error:
+                error = data.get("error", {})
+                msg = error.get("message", f"MiMo API failed with status {response.status_code}")
+                raise RuntimeError(f"MiMo API error: {msg}")
+
+        return UnderstandingResult(
+            report_text=extract_openai_response_text(data),
+            raw_response_text=json.dumps(data, ensure_ascii=False, indent=2),
+            response_json=data,
+        )
+
+
+def build_mimo_messages(*, prompt_text: str, media_input: dict) -> list[dict]:
+    """Build OpenAI-compatible messages for MiMo-v2-omni."""
+    content: list[dict] = [{"type": "text", "text": prompt_text}]
+
+    frame_paths = media_input.get("frame_paths") or []
+    cover_url = media_input.get("media_url") or ""
+
+    # Add cover image if available
+    if cover_url and media_input.get("media_kind") in ("image_url",):
+        if cover_url.startswith("http"):
+            content.append({"type": "image_url", "image_url": {"url": cover_url}})
+        elif cover_url.startswith("data:"):
+            content.append({"type": "image_url", "image_url": {"url": cover_url}})
+
+    # Add keyframe images as base64
+    import base64
+    for path in frame_paths[:30]:  # cap at 30 for OpenAI format
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "rb") as f:
+                b64 = base64.b64encode(f.read()).decode("ascii")
+            content.append({
+                "type": "image_url",
+                "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+            })
+        except Exception:
+            continue
+
+    return [{"role": "user", "content": content}]
+
+
+def extract_openai_response_text(data: dict) -> str:
+    """Extract text from OpenAI-compatible chat completion response."""
+    choices = data.get("choices", [])
+    if choices:
+        msg = choices[0].get("message", {})
+        text = msg.get("content", "")
+        if text:
+            return text
+    raise ValueError("No text content found in MiMo response")
+
+
+def load_compact_json_prompt() -> str:
+    """Load the compact JSON prompt template (v0.3.0)."""
+    from pathlib import Path
+    prompt_path = Path(__file__).resolve().parent.parent / "prompts" / "doubao_video_understanding_v0_3_compact.json.md"
+    if prompt_path.exists():
+        return prompt_path.read_text(encoding="utf-8")
+    return ""
+

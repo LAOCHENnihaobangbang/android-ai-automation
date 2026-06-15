@@ -8,7 +8,7 @@ PROMPTS_DIR = PROJECT_ROOT / "backend" / "app" / "prompts"
 
 
 class Settings(BaseSettings):
-    model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
+    model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "allow"}
 
     # Database
     database_url: str = f"sqlite+aiosqlite:///{DATA_DIR / 'app.db'}"
@@ -57,13 +57,46 @@ class Settings(BaseSettings):
     douyin_download_api_base: str = ""
     douyin_download_timeout: int = 30
 
+    # v0.3.0: direct_video_url first strategy
+    content_prefer_direct_video_url: bool = True
+    douyin_resolver_enabled: bool = True
+    douyin_resolver_base_url: str = ""
+    douyin_resolver_timeout_seconds: int = 8
+
+    # Video URL validation
+    video_url_validate_enabled: bool = True
+    video_url_validate_timeout_seconds: int = 5
+    video_url_validate_max_redirects: int = 3
+
+    # Doubao video understanding
+    video_understanding_fps: float = 0.5
+    video_understanding_output_mode: str = "compact_json"
+
+    # v0.4.0: MiMo + DeepSeek architecture
+    vision_provider: str = "xiaomi_mimo"
+    vision_model: str = "mimo-v2-omni"
+    report_provider: str = "deepseek"
+    report_model: str = "deepseek-chat"
+    report_ai_api_key: str = ""  # separate key for DeepSeek
+    report_ai_base_url: str = "https://api.deepseek.com"
+    disable_doubao: bool = True
+
+    # Fallback strategies
+    content_fallback_base64_keyframes: bool = True
+    content_fallback_douyin_search: bool = True
+    content_keyframe_default_count: int = 24
+
+    # Report rendering
+    report_render_locally: bool = True
+    report_include_input_mode: bool = True
+
     # Server
     host: str = "0.0.0.0"
     port: int = 8000
     # Long-running daemon settings
     report_output_dir: str = ""
     content_task_retention: int = 20
-    rules_dir: str = str(DATA_DIR / "rules")
+    rules_dir: str = str(DATA_DIR.resolve() / "rules")
 
 
 

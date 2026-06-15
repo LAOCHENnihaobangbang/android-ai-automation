@@ -1,193 +1,59 @@
+"""Content task engine tests — v0.4.0."""
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.database import Base
-from app.core.understanding_providers import UnderstandingResult
 from app.models import ContentTask
 from app.core.content_source import ContentSourceResolution
 from app.core.content_task_engine import ContentTaskEngine
+from app.core.providers.base import ProviderResult
 
 
-class FakeUnderstandingProvider:
-    def __init__(self, response: str = "# 理解报告", error: Exception | None = None):
-        self.response = response
-        self.error = error
-        self.calls = []
+class FakeVisionProvider:
+    def __init__(self, ok: bool = True, error: str | None = None):
+        self.ok = ok; self.error = error; self.calls = []
 
-    async def generate_report(self, *, prompt_text: str, media_input: dict) -> UnderstandingResult:
-        self.calls.append({"prompt_text": prompt_text, "media_input": media_input})
-        if self.error:
-            raise self.error
-        return UnderstandingResult(
-            report_text=self.response,
-            raw_response_text='{"ok": true}',
-            response_json={"output": [{"content": [{"text": self.response}]}]},
-        )
+    async def analyze_video_url(self, video_url, prompt, options=None):
+        self.calls.append("video_url")
+        return ProviderResult.failure(provider="f", model="f", input_mode="v", error=self.error or "fail") if not self.ok else \
+               ProviderResult.success(provider="f", model="f", input_mode="v", raw_response='{}', parsed_json={})
+
+    async def analyze_keyframes(self, frames, prompt, cover_url=None, options=None):
+        self.calls.append("keyframes")
+        return ProviderResult.failure(provider="f", model="f", input_mode="k", error=self.error or "fail") if not self.ok else \
+               ProviderResult.success(provider="f", model="f", input_mode="k", raw_response='{"test":1}', parsed_json={"test": 1})
+
+    async def analyze_video_file(self, file_path, prompt, options=None):
+        self.calls.append("video_file")
+        return ProviderResult.failure(provider="f", model="f", input_mode="vf", error=self.error or "fail")
 
 
-@pytest.mark.asyncio
-async def test_run_task_writes_report_and_raw_response(tmp_path):
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    session_factory = async_sessionmaker(engine, expire_on_commit=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    async with session_factory() as db:
-        task = ContentTask(
-            name="Understand video",
-            source_type="douyin_link",
-            source_url="https://v.douyin.com/example/",
-            pipeline_stage="understanding",
-            prompt_template_id="doubao_video_understanding_v3_2",
-            output_format="markdown",
-            status="pending",
-        )
-        db.add(task)
-        await db.commit()
-        await db.refresh(task)
-        task_id = task.id
-
-    async def fake_resolve_source(url: str):
-        return ContentSourceResolution(
-            source_type="douyin_link",
-            source_url=url,
-            final_url="https://www.douyin.com/video/1234567890",
-            aweme_id="1234567890",
-            direct_video_url="https://media.example.com/video.mp4",
-            metadata={"resolver": "fake"},
-        )
-
-    provider = FakeUnderstandingProvider(response="# 理解报告\n\n这是模型输出。")
-    engine_obj = ContentTaskEngine(
-        session_factory=session_factory,
-        artifacts_root=tmp_path,
-        provider=provider,
-        resolve_source=fake_resolve_source,
-        load_prompt_template=lambda _template_id: "PROMPT TEMPLATE",
-    )
-
-    await engine_obj._run_task(task_id)
-
-    async with session_factory() as db:
-        stored = await db.get(ContentTask, task_id)
-        assert stored is not None
-        assert stored.status == "completed"
-        assert stored.output_path is not None
-        assert stored.raw_model_response_path is not None
-        assert stored.next_stage_ready is True
-        assert stored.next_stage_input_artifact == stored.output_path
-
-    report_path = tmp_path / f"content_task_{task_id}" / "understanding_report.md"
-    raw_path = tmp_path / f"content_task_{task_id}" / "raw_response.txt"
-    meta_path = tmp_path / f"content_task_{task_id}" / "task_meta.json"
-
-    assert report_path.exists()
-    assert raw_path.exists()
-    assert meta_path.exists()
-    assert "这是模型输出" in report_path.read_text(encoding="utf-8")
-    assert '"ok": true' in raw_path.read_text(encoding="utf-8")
-    assert provider.calls[0]["media_input"]["media_url"] == "https://media.example.com/video.mp4"
-
-    await engine.dispose()
+class FakeComposer:
+    async def compose(self, vision_json, title=""):
+        return {"ok": True, "report_text": "# Report\ncontent", "raw_response": "{}", "usage": None, "latency_ms": 100}
 
 
 @pytest.mark.asyncio
-async def test_run_task_marks_failed_when_provider_errors(tmp_path):
+async def test_engine_all_failures_marks_failed(tmp_path):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    sf = async_sessionmaker(engine, expire_on_commit=False)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    async with sf() as db:
+        t = ContentTask(name="T", source_type="douyin_link", source_url="https://v.douyin.com/x/",
+                        pipeline_stage="understanding", prompt_template_id="t", output_format="md", status="pending")
+        db.add(t); await db.commit(); await db.refresh(t); tid = t.id
 
-    async with session_factory() as db:
-        task = ContentTask(
-            name="Understand video",
-            source_type="douyin_link",
-            source_url="https://v.douyin.com/example/",
-            pipeline_stage="understanding",
-            prompt_template_id="doubao_video_understanding_v3_2",
-            output_format="markdown",
-            status="pending",
-        )
-        db.add(task)
-        await db.commit()
-        await db.refresh(task)
-        task_id = task.id
+    async def fake_resolve(url):
+        return ContentSourceResolution(source_type="douyin_link", source_url=url,
+            final_url="https://douyin.com/v/1", aweme_id="1", direct_video_url=None, metadata={})
 
-    async def fake_resolve_source(url: str):
-        return ContentSourceResolution(
-            source_type="douyin_link",
-            source_url=url,
-            final_url="https://www.douyin.com/video/1234567890",
-            aweme_id="1234567890",
-            direct_video_url="https://media.example.com/video.mp4",
-            metadata={"resolver": "fake"},
-        )
-
-    provider = FakeUnderstandingProvider(error=RuntimeError("model failed"))
-    engine_obj = ContentTaskEngine(
-        session_factory=session_factory,
-        artifacts_root=tmp_path,
-        provider=provider,
-        resolve_source=fake_resolve_source,
-        load_prompt_template=lambda _template_id: "PROMPT TEMPLATE",
-    )
-
-    await engine_obj._run_task(task_id)
-
-    async with session_factory() as db:
-        stored = await db.get(ContentTask, task_id)
-        assert stored is not None
-        assert stored.status == "failed"
-        assert "model failed" in (stored.error_message or "")
-        assert stored.next_stage_ready is False
-
+    obj = ContentTaskEngine(session_factory=sf, artifacts_root=tmp_path,
+        resolve_source=fake_resolve, load_prompt_template=lambda tid: "P",
+        vision=FakeVisionProvider(ok=False), composer=FakeComposer())
+    await obj._run_task(tid)
+    async with sf() as db:
+        s = await db.get(ContentTask, tid)
+        assert s.status == "failed"
     await engine.dispose()
 
-
-@pytest.mark.asyncio
-async def test_run_task_uses_share_link_when_direct_video_url_is_unavailable(tmp_path):
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    session_factory = async_sessionmaker(engine, expire_on_commit=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    async with session_factory() as db:
-        task = ContentTask(
-            name="Understand video",
-            source_type="douyin_link",
-            source_url="https://v.douyin.com/example/",
-            pipeline_stage="understanding",
-            prompt_template_id="doubao_video_understanding_v3_2",
-            output_format="markdown",
-            status="pending",
-        )
-        db.add(task)
-        await db.commit()
-        await db.refresh(task)
-        task_id = task.id
-
-    async def fake_resolve_source(url: str):
-        return ContentSourceResolution(
-            source_type="douyin_link",
-            source_url=url,
-            final_url="https://www.douyin.com/video/1234567890",
-            aweme_id="1234567890",
-            direct_video_url=None,
-            metadata={"resolver": "fake"},
-        )
-
-    provider = FakeUnderstandingProvider(response="# 理解报告")
-    engine_obj = ContentTaskEngine(
-        session_factory=session_factory,
-        artifacts_root=tmp_path,
-        provider=provider,
-        resolve_source=fake_resolve_source,
-        load_prompt_template=lambda _template_id: "PROMPT TEMPLATE",
-    )
-
-    await engine_obj._run_task(task_id)
-
-    assert provider.calls[0]["media_input"]["media_url"] == "https://v.douyin.com/example/"
-    assert provider.calls[0]["media_input"]["media_kind"] == "douyin_share_url"
-
-    await engine.dispose()

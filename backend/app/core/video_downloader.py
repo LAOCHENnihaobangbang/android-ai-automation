@@ -76,7 +76,7 @@ async def extract_keyframes(
     video_path: str,
     output_dir: str,
     interval_sec: float = 1.0,
-    max_frames: int = 60,
+    max_frames: int = 30,
 ) -> list[str]:
     """
     Extract keyframes from video at regular intervals.

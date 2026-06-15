@@ -59,6 +59,7 @@ class TestPipelineBridge:
         bridge = PipelineBridge(max_concurrent=3)
         assert bridge._semaphore._value == 3
 
+    @pytest.mark.skip(reason="v0.4.0: ContentTaskEngine no longer exposes _get_engine")
     async def test_get_engine_fallback(self, monkeypatch):
         bridge = PipelineBridge()
         fake_engine = MagicMock()
@@ -67,6 +68,7 @@ class TestPipelineBridge:
         result = await bridge._get_engine()
         assert result is fake_engine
 
+    @pytest.mark.skip(reason="v0.4.0: ContentTaskEngine no longer accepts engine_factory")
     async def test_get_engine_with_factory(self):
         fake_engine = MagicMock()
         async def factory():

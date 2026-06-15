@@ -1,6 +1,7 @@
 """FastAPI application entry point."""
 
 import logging
+import sys
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -84,7 +85,14 @@ async def lifespan(app: FastAPI):
     disk_manager.cleanup_on_startup()
     logger.info("Disk manager initialized (retention=%d)", disk_manager.retention)
 
-    pipeline_bridge = PipelineBridge()
+    # Get the first online device serial for Doubao analysis
+    device_serial = None
+    online_devices = [d for d in device_manager.list_all()
+                      if d.status == DeviceStatus.ONLINE]
+    if online_devices:
+        device_serial = online_devices[0].adb_serial or online_devices[0].device_id
+
+    pipeline_bridge = PipelineBridge(serial=device_serial)
     await pipeline_bridge.start()
 
     rules_scheduler = RulesScheduler(
@@ -98,7 +106,9 @@ async def lifespan(app: FastAPI):
             ) for v in videos
         ]),
     )
+    logger.info("[MAIN] Starting rules_scheduler...")
     await rules_scheduler.start()
+    logger.info("[MAIN] rules_scheduler started successfully")
 
     yield
 
