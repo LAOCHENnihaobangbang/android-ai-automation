@@ -48,6 +48,9 @@ export default function ContentTaskCreate() {
         <div style={{ marginBottom: 16 }}>
           <label style={{ display: "block", marginBottom: 4, fontWeight: 600 }}>Douyin Link *</label>
           <input style={inputStyle} value={form.source_url} onChange={(e) => setForm({ ...form, source_url: e.target.value })} placeholder="https://v.douyin.com/..." />
+          <span style={{ fontSize: 12, color: "#888", marginTop: 4, display: "block" }}>
+            Paste a Douyin share link here. Links from the rules engine will appear as "auto:..." tasks.
+          </span>
         </div>
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 24 }}>

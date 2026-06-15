@@ -10,7 +10,24 @@ node_modules/
 logs/
 data/content_tasks/
 data/*.json
+# Codex internal
+.workbuddy/
+
+# Data directory (keep sample rules)
+!data/rules/
 data/screenshots/*
 data/exports/*
 !.gitkeep
 backend/.env
+Douyin_TikTok_Download_API/
+backend/ffmpeg.exe
+backend/ffprobe.exe
+backend/ffmpeg.zip
+backend/ffmpeg_tmp/
+ai_video_pipeline_v1.0.0.zip
+backend/data/
+data/jianying_draft_minimal_test/
+data/rules/processed/
+data/screenshots/
+data/exports/
+*.bak2
